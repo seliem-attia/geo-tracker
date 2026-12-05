@@ -1,5 +1,11 @@
 # geo-tracker
 
+[![Ergebnisansicht mit Beispieldaten: Erwähnungsrate je Engine mit und ohne Markennamen, Wochenverlauf, Rangliste gegen Wettbewerber, meistzitierte Seiten und Stand je Frage](docs/screenshot.png)](docs/screenshot.png)
+
+<sub>**Beispieldaten** für die erfundene Marke Velowerk. Das Bild zeigt, wie sich die Zahlen aus den `geo_`-Views
+darstellen lassen. Eine Oberfläche gehört nicht zum Tracker; die Vorlage liegt in
+[`docs/screenshot.html`](docs/screenshot.html).</sub>
+
 Misst jede Woche, ob ChatGPT, Perplexity, Claude und Google AI Overviews deine Marke nennen und deine Seiten
 zitieren, wenn jemand die Fragen deiner Kunden stellt. Läuft komplett auf Supabase (Edge Function + Postgres +
 pg_cron), ohne eigenen Server. Die Abfragen laufen über [DataForSEO](https://dataforseo.com/).
@@ -196,7 +202,8 @@ Gebaut von Seliem Attia: SEO und Sichtbarkeit in KI-Suchen.
 
 `geo-tracker` checks every week whether ChatGPT, Perplexity, Claude and Google AI Overviews mention your brand
 and cite your pages for the questions your customers ask. It runs entirely on Supabase (Edge Function, Postgres,
-pg_cron) with DataForSEO as data source, no server of your own.
+pg_cron) with DataForSEO as data source, no server of your own. The image at the top uses sample data for a
+fictional brand and shows one way to present what the `geo_` views return; the tracker itself ships no UI.
 
 What sets it apart: answers given without a web search are flagged and excluded from the visibility rate instead
 of counting as "not mentioned"; the live measurement and the LLM Mentions index are kept apart; every question

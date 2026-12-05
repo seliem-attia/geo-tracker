@@ -1,7 +1,7 @@
 // Asks one question to one engine. Only querying and parsing, no writes.
 
 import { dfs, type DfsOptions } from "./dataforseo.ts";
-import { parseAiOverview, type ParsedAnswer, parseLlm } from "./parse.ts";
+import { parseAiOverview, parseChatgptWeb, type ParsedAnswer, parseLlm } from "./parse.ts";
 
 export const ENGINES = ["chatgpt", "perplexity", "claude", "google-ai-overview"] as const;
 export type Engine = typeof ENGINES[number];
@@ -16,6 +16,17 @@ export type Settings = {
   claude_model: string;
   index_enabled: boolean;
   runs_per_question: number;
+  /** "web" = chatgpt.com via the LLM Scraper (default), "api" = API model with optional web search. */
+  chatgpt_mode: "web" | "api";
+};
+
+// Location names the LLM Scraper expects (it takes a name, not a code).
+const LOCATION_NAMES: Record<number, string> = {
+  2276: "Germany",
+  2040: "Austria",
+  2756: "Switzerland",
+  2826: "United Kingdom",
+  2840: "United States",
 };
 
 // Country of the web search. Without it DataForSEO searches from a server
@@ -50,6 +61,21 @@ export async function askEngine(
       load_async_ai_overview: true,
     }, opts);
     return { ...parseAiOverview(result), cost, raw: result };
+  }
+
+  if (engine === "chatgpt" && s.chatgpt_mode !== "api") {
+    // The real chatgpt.com answer in search mode. Cheaper than the API model
+    // with web search, and it is what users actually see.
+    const { result, cost } = await dfs(auth, "ai_optimization/chat_gpt/llm_scraper/live/advanced", {
+      keyword: question,
+      location_name: LOCATION_NAMES[s.location_code] ?? "Germany",
+      language_code: s.language_code,
+      // Asks for a search; DataForSEO notes it does not guarantee one, so the
+      // validity flag is still read from the result.
+      force_web_search: true,
+    }, opts);
+    if (!result) throw new Error("chatgpt web: no result");
+    return { ...parseChatgptWeb(result), cost, raw: result };
   }
 
   const model = modelOverride ??

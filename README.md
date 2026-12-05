@@ -121,6 +121,12 @@ mit `{"mode":"dispatch"}`.
 
 ## Auswerten
 
+[![Mögliche Produktansicht mit Beispieldaten: Kennzahl-Kacheln, Nennungsrate je Assistent mit 95-%-Bereich, Wochenverlauf, Rangliste gegen Wettbewerber, meistzitierte eigene Seiten und Stand je Frage](docs/dashboard.png)](docs/dashboard.png)
+
+<sub>**Beispieldaten**, erfundene Marke Velowerk. So kann eine helle Produktansicht auf denselben Tabellen aussehen:
+nur gültige Antworten zählen, Antworten ohne Websuche stehen getrennt daneben. Vorlage:
+[`docs/dashboard.html`](docs/dashboard.html).</sub>
+
 Erwähnungsrate je Engine und Lauf, nur gültige Antworten:
 
 ```sql

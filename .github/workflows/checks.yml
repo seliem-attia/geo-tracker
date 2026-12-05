@@ -1,0 +1,58 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  private-data:
+    runs-on: ubuntu-latest
+    env:
+      GEO_DENYLIST: ${{ secrets.GEO_DENYLIST }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Denylist scan
+        # The denylist is a repository secret and never part of the code.
+        # In this repository the step fails closed if the secret is missing;
+        # forks have no access to it, so the step is skipped there.
+        if: ${{ github.repository == 'seliem-attia/geo-tracker' }}
+        run: ./scripts/check-private.sh
+
+  deno:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno fmt --check
+      - run: deno lint
+      - run: deno check supabase/functions/geo-tracker/index.ts
+      - run: deno test --allow-read
+
+  schema:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply schema and run SQL tests
+        env:
+          PGPASSWORD: postgres
+        run: ./scripts/test-schema.sh postgresql://postgres@localhost:5432/postgres

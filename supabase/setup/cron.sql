@@ -1,7 +1,9 @@
 -- Run once in the SQL editor, NOT as a migration (it contains your secret).
 -- Needs the extensions pg_cron and pg_net (Database → Extensions).
 --
--- 1) Store project URL and cron secret in Vault.
+-- 1) Store project URL and cron secret in Vault. Names are unique: running
+--    this a second time fails. To change a value later use
+--    vault.update_secret((select id from vault.secrets where name = '…'), '<new value>').
 select vault.create_secret('https://<project-ref>.supabase.co', 'geo_project_url');
 select vault.create_secret('<same value as GEO_CRON_SECRET>', 'geo_cron_secret');
 

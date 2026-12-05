@@ -94,6 +94,32 @@ begin
   assert stab.pairs_with_repeats = 1 and stab.stable_pairs = 0, 'one repeated pair, not stable';
 end $$;
 
+-- Reviewer fixes: stale run releases its jobs, reclaim caps attempts, an empty
+-- LLM answer is not counted, no valid run means stability unknown.
+do $$
+declare old uuid; j uuid; n int; r1 uuid := gen_random_uuid(); r2 uuid := gen_random_uuid(); st record; v record;
+begin
+  insert into public.geo_runs (status, started_at) values ('running', now() - interval '2 hours') returning id into old;
+  insert into public.geo_queue (run_id, ran_on, question, engine) values (old, current_date, 'Alt', 'chatgpt');
+  assert public.geo_run_start() is not null, 'stale run is released, new one starts';
+  select count(*) into n from public.geo_queue where run_id = old and status = 'pending';
+  assert n = 0, 'open jobs of the stale run are closed';
+
+  insert into public.geo_queue (run_id, ran_on, question, engine, status, attempts, claimed_at)
+  values ((select id from public.geo_runs where status = 'running'), current_date, 'Hängt', 'claude', 'running', 3,
+          now() - interval '1 hour') returning id into j;
+  perform public.geo_queue_reclaim(8, 3);
+  assert (select status from public.geo_queue where id = j) = 'error', 'job out of attempts ends as error';
+
+  insert into public.geo_responses (id, ran_on, question, engine, searched, has_answer, content)
+  values (r1, '2026-12-20', 'Leer', 'chatgpt', true, false, ''),
+         (r2, '2026-12-20', 'Ohne Suche', 'chatgpt', false, true, 'Velowerk');
+  select * into v from public.geo_visibility where ran_on = '2026-12-20' and engine = 'chatgpt';
+  assert v.valid_answers = 0, 'empty answer and answer without search are both not valid';
+  select * into st from public.geo_question_status where question = 'Ohne Suche';
+  assert st.stable is null and st.valid_runs = 0, 'no valid run -> stability unknown';
+end $$;
+
 -- anon must not read anything.
 reset role;
 do $$ begin

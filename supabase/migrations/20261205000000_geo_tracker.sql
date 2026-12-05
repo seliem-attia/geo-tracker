@@ -174,18 +174,21 @@ create table public.geo_index_sources (
 );
 
 -- ── Views ────────────────────────────────────────────────────────────────
--- Visibility per run day and engine. The rate counts only valid answers
--- (searched is true or not applicable); answers without a web search are
--- listed separately instead of silently counting as "not mentioned".
+-- Visibility per run day and engine. The rate counts only valid answers:
+-- the engine searched (or search is not applicable) and returned text. An
+-- empty LLM answer is not a measurement. A question without an AI Overview
+-- IS one ("Google shows no overview here") and counts as not visible.
+-- Answers without a web search are listed separately instead of silently
+-- counting as "not mentioned".
 create view public.geo_visibility with (security_invoker = true) as
 select r.ran_on,
        r.engine,
        count(*)::int                                                     as answers,
        count(*) filter (where r.searched is false)::int                  as answers_without_search,
-       count(*) filter (where r.searched is not false)::int              as valid_answers,
-       count(*) filter (where r.searched is not false and b.hit)::int    as valid_with_brand,
-       round(100.0 * count(*) filter (where r.searched is not false and b.hit)
-             / nullif(count(*) filter (where r.searched is not false), 0), 1) as brand_rate_pct,
+       count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview')))::int              as valid_answers,
+       count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview')) and b.hit)::int    as valid_with_brand,
+       round(100.0 * count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview')) and b.hit)
+             / nullif(count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview'))), 0), 1) as brand_rate_pct,
        round(sum(r.cost), 4)                                             as cost
   from public.geo_responses r
   left join lateral (
@@ -200,10 +203,10 @@ create view public.geo_visibility_by_class with (security_invoker = true) as
 select r.ran_on,
        r.engine,
        case when r.branded then 'branded' else 'unbranded' end           as query_class,
-       count(*) filter (where r.searched is not false)::int              as valid_answers,
-       count(*) filter (where r.searched is not false and b.hit)::int    as valid_with_brand,
-       round(100.0 * count(*) filter (where r.searched is not false and b.hit)
-             / nullif(count(*) filter (where r.searched is not false), 0), 1) as brand_rate_pct
+       count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview')))::int              as valid_answers,
+       count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview')) and b.hit)::int    as valid_with_brand,
+       round(100.0 * count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview')) and b.hit)
+             / nullif(count(*) filter (where (r.searched is not false and (r.has_answer or r.engine = 'google-ai-overview'))), 0), 1) as brand_rate_pct
   from public.geo_responses r
   left join lateral (
     select true as hit from public.geo_mentions m
@@ -236,10 +239,14 @@ select min(p.question)                                              as question,
        bool_or(p.branded)                                           as branded,
        count(*)::int                                                as runs,
        count(*) filter (where p.searched is false)::int             as runs_without_search,
-       count(*) filter (where p.searched is not false and p.mentioned)::int    as brand_mentioned_runs,
-       count(*) filter (where p.searched is not false and p.own_cited)::int    as own_domain_cited_runs,
-       count(*) filter (where p.searched is not false and p.target_cited)::int as target_page_cited_runs,
-       (count(distinct p.mentioned) filter (where p.searched is not false) <= 1) as stable
+       count(*) filter (where (p.searched is not false and (p.has_answer or p.engine = 'google-ai-overview')))::int as valid_runs,
+       count(*) filter (where (p.searched is not false and (p.has_answer or p.engine = 'google-ai-overview')) and p.mentioned)::int    as brand_mentioned_runs,
+       count(*) filter (where (p.searched is not false and (p.has_answer or p.engine = 'google-ai-overview')) and p.own_cited)::int    as own_domain_cited_runs,
+       count(*) filter (where (p.searched is not false and (p.has_answer or p.engine = 'google-ai-overview')) and p.target_cited)::int as target_page_cited_runs,
+       case when count(*) filter (where (p.searched is not false and (p.has_answer or p.engine = 'google-ai-overview'))) = 0
+            then null
+            else count(distinct p.mentioned) filter (where (p.searched is not false and (p.has_answer or p.engine = 'google-ai-overview'))) <= 1
+       end                                                          as stable
   from per_run p
   left join public.geo_questions q on q.id = p.question_id
  group by lower(p.question), p.engine, p.ran_on;
@@ -249,8 +256,8 @@ select min(p.question)                                              as question,
 create view public.geo_stability with (security_invoker = true) as
 select ran_on, engine,
        count(*)::int                                  as pairs,
-       count(*) filter (where runs > 1)::int          as pairs_with_repeats,
-       count(*) filter (where runs > 1 and stable)::int as stable_pairs
+       count(*) filter (where valid_runs > 1)::int    as pairs_with_repeats,
+       count(*) filter (where valid_runs > 1 and stable)::int as stable_pairs
   from public.geo_question_status
  group by ran_on, engine;
 
@@ -259,12 +266,19 @@ create function public.geo_run_start(p_stale_minutes integer default 45)
 returns uuid language plpgsql security definer set search_path = '' as $$
 declare v_id uuid;
 begin
-  -- A run that never finished (killed worker) is released after a while.
-  update public.geo_runs
-     set status = 'failed', finished_at = now(),
-         note = coalesce(note || ' · ', '') || 'released after ' || p_stale_minutes || ' min'
-   where status = 'running'
-     and started_at < now() - make_interval(mins => p_stale_minutes);
+  -- A run that never finished (killed worker) is released after a while,
+  -- together with its open jobs: otherwise the workers of the next run would
+  -- process them under the old run id.
+  with stale as (
+    update public.geo_runs
+       set status = 'failed', finished_at = now(),
+           note = coalesce(note || ' · ', '') || 'released after ' || p_stale_minutes || ' min'
+     where status = 'running'
+       and started_at < now() - make_interval(mins => p_stale_minutes)
+    returning id)
+  update public.geo_queue
+     set status = 'error', error = 'run released as stale', finished_at = now()
+   where run_id in (select id from stale) and status in ('pending','running');
 
   insert into public.geo_runs (status) values ('running')
   on conflict do nothing
@@ -309,11 +323,16 @@ begin
   return v_status;
 end $$;
 
-create function public.geo_queue_reclaim(p_stale_minutes integer default 8)
+-- Frees jobs whose worker died. A job that has already used all attempts
+-- (it keeps killing its worker) ends as 'error' instead of looping forever.
+create function public.geo_queue_reclaim(p_stale_minutes integer default 8, p_max_attempts integer default 3)
 returns integer language sql security definer set search_path = '' as $$
   with r as (
     update public.geo_queue
-       set status = 'pending', claimed_at = null
+       set status      = case when attempts >= p_max_attempts then 'error' else 'pending' end,
+           error       = case when attempts >= p_max_attempts then 'worker died on every attempt' else error end,
+           finished_at = case when attempts >= p_max_attempts then now() else null end,
+           claimed_at  = null
      where status = 'running'
        and claimed_at < now() - make_interval(mins => p_stale_minutes)
     returning 1)
@@ -371,10 +390,10 @@ grant select on public.geo_visibility, public.geo_visibility_by_class, public.ge
 revoke execute on function
   public.geo_run_start(integer), public.geo_queue_claim(integer),
   public.geo_queue_finish(uuid, text, numeric, text, integer),
-  public.geo_queue_reclaim(integer), public.geo_run_finalize(uuid, text)
+  public.geo_queue_reclaim(integer, integer), public.geo_run_finalize(uuid, text)
   from public, anon, authenticated;
 grant execute on function
   public.geo_run_start(integer), public.geo_queue_claim(integer),
   public.geo_queue_finish(uuid, text, numeric, text, integer),
-  public.geo_queue_reclaim(integer), public.geo_run_finalize(uuid, text)
+  public.geo_queue_reclaim(integer, integer), public.geo_run_finalize(uuid, text)
   to service_role;

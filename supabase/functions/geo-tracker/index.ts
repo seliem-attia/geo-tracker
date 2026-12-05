@@ -19,7 +19,7 @@ import type { DfsOptions } from "./lib/dataforseo.ts";
 import * as db from "./lib/db.ts";
 import { askEngine, type Engine, ENGINES, type Settings } from "./lib/engines.ts";
 import { fetchIndex } from "./lib/llm-index.ts";
-import { buildMatcher, type Entity, findMentions, type Matcher } from "./lib/mentions.ts";
+import { buildMatcher, type Entity, findMentions, isBrandedQuestion, type Matcher } from "./lib/mentions.ts";
 
 const DFS_AUTH = Deno.env.get("DATAFORSEO_AUTH") ?? ""; // base64("login:password")
 const CRON_SECRET = Deno.env.get("GEO_CRON_SECRET") ?? "";
@@ -49,7 +49,9 @@ type Job = {
   question_id: string | null;
   question: string;
   engine: Engine;
+  run_no: number;
 };
+type QuestionInfo = { page_url: string | null; query_class: "branded" | "unbranded" | null };
 
 async function loadCtx(): Promise<Ctx> {
   const [settings] = await db.select("geo_settings?select=*");
@@ -66,9 +68,10 @@ async function loadCtx(): Promise<Ctx> {
 const dfsOpts = (deadline: number): DfsOptions => ({ deadline, reserveMs: RESERVE_MS });
 
 // ── One job: one question to one engine ──────────────────────────────────
-async function runJob(job: Job, ctx: Ctx, targetPage: string | null, deadline: number): Promise<number> {
+async function runJob(job: Job, ctx: Ctx, info: QuestionInfo | null, deadline: number): Promise<number> {
   const a = await askEngine(DFS_AUTH, job.engine, job.question, ctx.settings, dfsOpts(deadline));
-  const id = await db.stableId(job.ran_on, job.question.toLowerCase(), job.engine);
+  const id = await db.stableId(job.ran_on, job.question.toLowerCase(), job.engine, String(job.run_no));
+  const branded = isBrandedQuestion(job.question, ctx.matcher, info?.query_class ?? null);
 
   const found = findMentions(a.content, ctx.matcher);
   const mentions = found.map((f, i) => ({
@@ -92,7 +95,7 @@ async function runJob(job: Job, ctx: Ctx, targetPage: string | null, deadline: n
       mentioned_text: "",
     });
   }
-  const citations = classifyCitations(a.citations, ctx.settings.brand_domain, targetPage)
+  const citations = classifyCitations(a.citations, ctx.settings.brand_domain, info?.page_url ?? null)
     .map((c) => ({ response_id: id, ...c }));
 
   // Replace this job's previous row (the cascade removes its mentions and
@@ -105,6 +108,8 @@ async function runJob(job: Job, ctx: Ctx, targetPage: string | null, deadline: n
     question_id: job.question_id,
     question: job.question,
     engine: job.engine,
+    run_no: job.run_no,
+    branded,
     model: a.model,
     content: a.content,
     searched: a.searched,
@@ -173,14 +178,18 @@ async function dispatch(deadline: number): Promise<unknown> {
     );
     // Replace today's results if the run is repeated on the same day.
     await db.remove("geo_responses", `ran_on=eq.${day}`);
+    const runs = Math.max(1, Math.min(10, Number(ctx.settings.runs_per_question ?? 1)));
     const jobs = questions.flatMap((q) =>
-      ctx.settings.engines.map((engine) => ({
-        run_id: runId,
-        ran_on: day,
-        question_id: q.id,
-        question: q.question,
-        engine,
-      }))
+      ctx.settings.engines.flatMap((engine) =>
+        Array.from({ length: runs }, (_, i) => ({
+          run_id: runId,
+          ran_on: day,
+          question_id: q.id,
+          question: q.question,
+          engine,
+          run_no: i + 1,
+        }))
+      )
     );
     if (jobs.length) await db.insert("geo_queue", jobs);
 
@@ -233,8 +242,11 @@ async function dispatch(deadline: number): Promise<unknown> {
 
 async function worker(depth: number, deadline: number): Promise<unknown> {
   const ctx = await loadCtx();
-  const pages = new Map<string, string | null>(
-    (await db.select("geo_questions?select=id,page_url")).map((q) => [q.id, q.page_url]),
+  const questions = new Map<string, QuestionInfo>(
+    (await db.select("geo_questions?select=id,page_url,query_class")).map((q) => [
+      q.id,
+      { page_url: q.page_url, query_class: q.query_class },
+    ]),
   );
   let done = 0, failed = 0, claimed = 0;
 
@@ -246,8 +258,8 @@ async function worker(depth: number, deadline: number): Promise<unknown> {
     const lane = async () => {
       for (let job = queue.shift(); job; job = queue.shift()) {
         try {
-          const page = job.question_id ? pages.get(job.question_id) ?? null : null;
-          const cost = await runJob(job, ctx, page, deadline);
+          const info = job.question_id ? questions.get(job.question_id) ?? null : null;
+          const cost = await runJob(job, ctx, info, deadline);
           await db.rpc("geo_queue_finish", { p_id: job.id, p_status: "done", p_cost: cost });
           done++;
         } catch (e) {

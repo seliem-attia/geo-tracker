@@ -64,6 +64,36 @@ begin
   assert v.brand_rate_pct = 50.0, format('rate over valid answers should be 50, got %s', v.brand_rate_pct);
 end $$;
 
+-- Question class and repeats: two runs of the same question that disagree are
+-- not stable; the class split counts branded and unbranded separately.
+do $$
+declare a1 uuid := gen_random_uuid(); a2 uuid := gen_random_uuid(); b1 uuid := gen_random_uuid();
+        st record; cls record; stab record;
+begin
+  insert into public.geo_responses (id, ran_on, question, engine, run_no, branded, searched, content)
+  values (a1, '2026-12-10', 'Bestes E-Bike?', 'perplexity', 1, false, true, 'Velowerk'),
+         (a2, '2026-12-10', 'Bestes E-Bike?', 'perplexity', 2, false, true, 'Radhaus Nord'),
+         (b1, '2026-12-10', 'Was ist Velowerk?', 'perplexity', 1, true, true, 'Velowerk');
+  insert into public.geo_mentions (response_id, name, is_brand, mentioned, position)
+  values (a1, 'Velowerk', true, true, 1),
+         (a2, 'Velowerk', true, false, 0),
+         (b1, 'Velowerk', true, true, 1);
+
+  select * into st from public.geo_question_status where question = 'Bestes E-Bike?' and engine = 'perplexity';
+  assert st.runs = 2 and st.brand_mentioned_runs = 1, 'two runs, one with the brand';
+  assert st.stable = false, 'disagreeing runs are not stable';
+
+  select * into cls from public.geo_visibility_by_class
+   where ran_on = '2026-12-10' and engine = 'perplexity' and query_class = 'unbranded';
+  assert cls.valid_answers = 2 and cls.brand_rate_pct = 50.0, 'unbranded: 1 of 2';
+  select * into cls from public.geo_visibility_by_class
+   where ran_on = '2026-12-10' and engine = 'perplexity' and query_class = 'branded';
+  assert cls.brand_rate_pct = 100.0, 'branded: 1 of 1';
+
+  select * into stab from public.geo_stability where ran_on = '2026-12-10' and engine = 'perplexity';
+  assert stab.pairs_with_repeats = 1 and stab.stable_pairs = 0, 'one repeated pair, not stable';
+end $$;
+
 -- anon must not read anything.
 reset role;
 do $$ begin

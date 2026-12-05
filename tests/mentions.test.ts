@@ -1,5 +1,10 @@
 import { strict as assert } from "node:assert";
-import { buildMatcher, type Entity, findMentions } from "../supabase/functions/geo-tracker/lib/mentions.ts";
+import {
+  buildMatcher,
+  type Entity,
+  findMentions,
+  isBrandedQuestion,
+} from "../supabase/functions/geo-tracker/lib/mentions.ts";
 
 const brand: Entity = {
   name: "Velowerk",
@@ -40,4 +45,12 @@ Deno.test("no entities or no content gives no mentions", () => {
   assert.equal(buildMatcher([]), null);
   assert.deepEqual(findMentions("Velowerk", null), []);
   assert.deepEqual(findMentions("", buildMatcher([brand])), []);
+});
+
+Deno.test("isBrandedQuestion detects the brand in the question, explicit class wins", () => {
+  const m = buildMatcher([brand, rival]);
+  assert.equal(isBrandedQuestion("Was kostet ein Velowerk-Rad?", m), true);
+  assert.equal(isBrandedQuestion("Welches E-Bike für Pendler?", m), false);
+  assert.equal(isBrandedQuestion("Ist Radhaus Nord gut?", m), false, "a competitor name is not branded");
+  assert.equal(isBrandedQuestion("Welches E-Bike für Pendler?", m, "branded"), true);
 });

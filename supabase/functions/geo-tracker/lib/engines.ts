@@ -15,6 +15,7 @@ export type Settings = {
   perplexity_model: string;
   claude_model: string;
   index_enabled: boolean;
+  runs_per_question: number;
 };
 
 // Country of the web search. Without it DataForSEO searches from a server

@@ -17,6 +17,10 @@ create table public.geo_settings (
   perplexity_model text not null default 'sonar',
   claude_model     text not null default 'claude-haiku-5-5',
   index_enabled    boolean not null default true,
+  -- Answer engines do not answer the same question the same way twice. With
+  -- more than one run per question the spread becomes a measured number
+  -- (see geo_question_status.stable). Costs scale linearly.
+  runs_per_question integer not null default 1 check (runs_per_question between 1 and 10),
   updated_at       timestamptz not null default now(),
   constraint geo_settings_engines_known check (
     engines <@ array['chatgpt','perplexity','claude','google-ai-overview'])
@@ -39,10 +43,14 @@ create unique index geo_entities_name_uq on public.geo_entities (lower(name));
 
 -- The questions asked every run. `page_url` is the page meant to answer the
 -- question; the tracker then reports whether an engine cites exactly that page.
+-- `query_class`: 'branded' if the question names the brand, 'unbranded' if not.
+-- Leave it NULL to have it detected from the brand name and its variants.
+-- Branded questions are easy wins; unbranded ones are where buyers choose.
 create table public.geo_questions (
-  id         uuid primary key default gen_random_uuid(),
-  question   text not null,
-  page_url   text,
+  id          uuid primary key default gen_random_uuid(),
+  question    text not null,
+  page_url    text,
+  query_class text check (query_class in ('branded','unbranded')),
   is_active  boolean not null default true,
   created_at timestamptz not null default now()
 );
@@ -72,6 +80,7 @@ create table public.geo_queue (
   question_id uuid references public.geo_questions (id) on delete set null,
   question    text not null,
   engine      text not null,
+  run_no      integer not null default 1,
   status      text not null default 'pending'
               check (status in ('pending','running','done','error')),
   attempts    integer not null default 0,
@@ -96,6 +105,8 @@ create table public.geo_responses (
   question_id  uuid references public.geo_questions (id) on delete set null,
   question     text not null,
   engine       text not null,
+  run_no       integer not null default 1,
+  branded      boolean not null default false,
   model        text,
   content      text not null default '',
   searched     boolean,
@@ -105,7 +116,7 @@ create table public.geo_responses (
   raw_json     jsonb,
   created_at   timestamptz not null default now()
 );
-create unique index geo_responses_day_uq on public.geo_responses (ran_on, lower(question), engine);
+create unique index geo_responses_day_uq on public.geo_responses (ran_on, lower(question), engine, run_no);
 create index geo_responses_run_idx on public.geo_responses (run_id);
 
 -- One row per entity found in an answer, plus one `mentioned = false` row for
@@ -183,25 +194,65 @@ select r.ran_on,
      limit 1) b on true
  group by r.ran_on, r.engine;
 
--- Latest answer per question and engine: mentioned? cited own domain? cited
--- the target page?
-create view public.geo_question_status with (security_invoker = true) as
-select distinct on (lower(r.question), r.engine)
-       r.question,
-       q.page_url,
+-- Same split, by question class. Compare unbranded against branded: a brand
+-- that only shows up when it is named is not visible where buyers choose.
+create view public.geo_visibility_by_class with (security_invoker = true) as
+select r.ran_on,
        r.engine,
-       r.ran_on,
-       r.searched,
-       r.has_answer,
-       exists (select 1 from public.geo_mentions m
-                where m.response_id = r.id and m.is_brand and m.mentioned) as brand_mentioned,
-       exists (select 1 from public.geo_citations c
-                where c.response_id = r.id and c.is_own_domain)          as own_domain_cited,
-       exists (select 1 from public.geo_citations c
-                where c.response_id = r.id and c.is_target_page)         as target_page_cited
+       case when r.branded then 'branded' else 'unbranded' end           as query_class,
+       count(*) filter (where r.searched is not false)::int              as valid_answers,
+       count(*) filter (where r.searched is not false and b.hit)::int    as valid_with_brand,
+       round(100.0 * count(*) filter (where r.searched is not false and b.hit)
+             / nullif(count(*) filter (where r.searched is not false), 0), 1) as brand_rate_pct
   from public.geo_responses r
-  left join public.geo_questions q on q.id = r.question_id
- order by lower(r.question), r.engine, r.ran_on desc;
+  left join lateral (
+    select true as hit from public.geo_mentions m
+     where m.response_id = r.id and m.is_brand and m.mentioned
+     limit 1) b on true
+ group by r.ran_on, r.engine, r.branded;
+
+-- Latest run day per question and engine, over all repeats of that day:
+-- how many runs mentioned the brand, cited the own domain, cited the target
+-- page. `stable` is true when all valid runs agree on the brand mention.
+create view public.geo_question_status with (security_invoker = true) as
+with latest as (
+  select lower(question) as qkey, engine, max(ran_on) as ran_on
+    from public.geo_responses group by 1, 2
+), per_run as (
+  select r.*,
+         exists (select 1 from public.geo_mentions m
+                  where m.response_id = r.id and m.is_brand and m.mentioned) as mentioned,
+         exists (select 1 from public.geo_citations c
+                  where c.response_id = r.id and c.is_own_domain)          as own_cited,
+         exists (select 1 from public.geo_citations c
+                  where c.response_id = r.id and c.is_target_page)         as target_cited
+    from public.geo_responses r
+    join latest l on l.qkey = lower(r.question) and l.engine = r.engine and l.ran_on = r.ran_on
+)
+select min(p.question)                                              as question,
+       (array_agg(q.page_url))[1]                                   as page_url,
+       p.engine,
+       p.ran_on,
+       bool_or(p.branded)                                           as branded,
+       count(*)::int                                                as runs,
+       count(*) filter (where p.searched is false)::int             as runs_without_search,
+       count(*) filter (where p.searched is not false and p.mentioned)::int    as brand_mentioned_runs,
+       count(*) filter (where p.searched is not false and p.own_cited)::int    as own_domain_cited_runs,
+       count(*) filter (where p.searched is not false and p.target_cited)::int as target_page_cited_runs,
+       (count(distinct p.mentioned) filter (where p.searched is not false) <= 1) as stable
+  from per_run p
+  left join public.geo_questions q on q.id = p.question_id
+ group by lower(p.question), p.engine, p.ran_on;
+
+-- Share of question/engine pairs whose valid runs agreed. Only meaningful with
+-- runs_per_question > 1.
+create view public.geo_stability with (security_invoker = true) as
+select ran_on, engine,
+       count(*)::int                                  as pairs,
+       count(*) filter (where runs > 1)::int          as pairs_with_repeats,
+       count(*) filter (where runs > 1 and stable)::int as stable_pairs
+  from public.geo_question_status
+ group by ran_on, engine;
 
 -- ── Queue functions (called by the edge function) ────────────────────────
 create function public.geo_run_start(p_stale_minutes integer default 45)
@@ -312,8 +363,10 @@ begin
   end loop;
 end $$;
 
-revoke all on public.geo_visibility, public.geo_question_status from anon, authenticated;
-grant select on public.geo_visibility, public.geo_question_status to service_role;
+revoke all on public.geo_visibility, public.geo_visibility_by_class, public.geo_question_status, public.geo_stability
+  from anon, authenticated;
+grant select on public.geo_visibility, public.geo_visibility_by_class, public.geo_question_status, public.geo_stability
+  to service_role;
 
 revoke execute on function
   public.geo_run_start(integer), public.geo_queue_claim(integer),

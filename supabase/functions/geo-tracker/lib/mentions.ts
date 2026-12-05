@@ -28,6 +28,19 @@ export function buildMatcher(entities: Entity[]): Matcher | null {
   return { re, byNeedle };
 }
 
+/**
+ * Branded = the question itself names the brand (or a variant). An explicit
+ * class set on the question wins over detection.
+ */
+export function isBrandedQuestion(
+  question: string,
+  matcher: Matcher | null,
+  explicit: "branded" | "unbranded" | null = null,
+): boolean {
+  if (explicit) return explicit === "branded";
+  return findMentions(question, matcher).some((m) => m.entity.is_brand);
+}
+
 /** First occurrence of every entity, in reading order. */
 export function findMentions(content: string, matcher: Matcher | null): Mention[] {
   if (!matcher || !content) return [];

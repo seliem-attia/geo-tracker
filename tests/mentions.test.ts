@@ -54,3 +54,8 @@ Deno.test("isBrandedQuestion detects the brand in the question, explicit class w
   assert.equal(isBrandedQuestion("Ist Radhaus Nord gut?", m), false, "a competitor name is not branded");
   assert.equal(isBrandedQuestion("Welches E-Bike für Pendler?", m, "branded"), true);
 });
+
+Deno.test("variants shorter than 3 characters are ignored", () => {
+  const m = buildMatcher([{ name: "Velowerk", domain: null, is_brand: true, variants: ["VW"] }]);
+  assert.equal(findMentions("Ein VW ist kein Fahrrad.", m).length, 0);
+});

@@ -12,10 +12,13 @@ Es gibt inzwischen einige Open-Source-Tracker für KI-Sichtbarkeit. Dieser hier 
 im deutschsprachigen Raum entstanden und legt den Schwerpunkt auf **saubere Messung**:
 
 1. **Antworten ohne Websuche zählen nicht.** Über die API darf ChatGPT im Web suchen, muss aber nicht. In einem
-   Lauf mit 81 Fragen (Dezember 2026) hat ChatGPT bei 48 nicht gesucht und nur aus Trainingsdaten geantwortet.
+   echten Wochenlauf mit 81 Fragen (Dezember 2026) hat ChatGPT bei 48 nicht gesucht und nur aus Trainingsdaten
+   geantwortet.
    Solche Antworten können neue oder geänderte Seiten gar nicht kennen. Der Tracker speichert sie, markiert sie
    (`searched = false`) und rechnet sie **nicht** in die Erwähnungsrate ein, statt sie still als „nicht genannt“
-   zu zählen. Claude wird zur Suche gezwungen (`force_web_search`), Perplexity sucht immer.
+   zu zählen. Claude wird zur Suche gezwungen (`force_web_search`), Perplexity sucht immer. Leere Antworten
+   zählen ebenfalls nicht. Zeigt Google zu einer Frage keinen AI Overview, ist das dagegen eine Messung: Die Marke
+   ist dort nicht sichtbar.
 2. **Index und Live-Messung bleiben getrennt.** Die Live-Abfrage beantwortet deine Fragen jede Woche neu. Der
    DataForSEO-LLM-Mentions-Index ist ein Archiv aufgezeichneter Antworten, das sich etwa monatlich erneuert.
    „0 im Index“ heißt „noch nicht im Index“, nicht „unsichtbar“.
@@ -47,8 +50,8 @@ im deutschsprachigen Raum entstanden und legt den Schwerpunkt auf **saubere Mess
 | Index (optional)   | `llm_mentions/target_metrics/live`, einmal pro Lauf               | –                 | ≈ $0,10            |
 
 ¹ Durchschnitt aus einem echten Lauf im Dezember 2026. DataForSEO-Preise können sich ändern. Bei ChatGPT hängt
-der Preis davon ab, ob gesucht wurde. Alle vier Engines zusammen kosten ≈ $0,03 je Frage, 80 Fragen also
-≈ $2,40 pro Woche. Mit `runs_per_question = 3` entsprechend das Dreifache. Supabase selbst bleibt dabei im Gratis-Tarif.
+der Preis davon ab, ob gesucht wurde. Alle vier Engines zusammen kosten ≈ $0,03 je Frage. Rechenbeispiel: 80
+Fragen ≈ $2,40 pro Woche. Mit `runs_per_question = 3` entsprechend das Dreifache. Supabase selbst bleibt dabei im Gratis-Tarif.
 
 ## Aufbau
 
@@ -57,6 +60,8 @@ supabase/
   migrations/…_geo_tracker.sql   Tabellen, Views, Warteschlangen-Funktionen (alles mit Präfix geo_)
   functions/geo-tracker/         Edge Function (Deno)
     lib/engines.ts               eine Frage an eine Engine
+    lib/dataforseo.ts            DataForSEO-Client mit Timeout und Wiederholung
+    lib/db.ts                    Zugriff auf die Datenbank (Service Role)
     lib/parse.ts                 Antworten, Quellen, Gültigkeit (searched)
     lib/mentions.ts              Marken und Wettbewerber finden
     lib/citations.ts             eigene Domain, Zielseite
@@ -78,6 +83,7 @@ DataForSEO-Konto.
 
 ```bash
 git clone https://github.com/seliem-attia/geo-tracker && cd geo-tracker
+supabase init                                       # legt supabase/config.toml an, Migrationen bleiben
 supabase link --project-ref <project-ref>
 supabase db push                                    # Tabellen und Funktionen anlegen
 

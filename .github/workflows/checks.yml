@@ -9,10 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  private-data:
+  secrets:
     runs-on: ubuntu-latest
-    env:
-      GEO_DENYLIST: ${{ secrets.GEO_DENYLIST }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,12 +19,8 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.3
           detect --source /repo --redact --verbose --exit-code 1
-      - name: Denylist scan
-        # The denylist is a repository secret and never part of the code.
-        # In this repository the step fails closed if the secret is missing;
-        # forks have no access to it, so the step is skipped there.
-        if: ${{ github.repository == 'seliem-attia/geo-tracker' }}
-        run: ./scripts/check-private.sh
+      # The denylist check (scripts/check-private.sh) runs before every push
+      # on the author's side. The list is private and never stored on GitHub.
 
   deno:
     runs-on: ubuntu-latest

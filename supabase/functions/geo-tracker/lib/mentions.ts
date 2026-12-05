@@ -15,7 +15,12 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function buildMatcher(entities: Entity[]): Matcher | null {
   const byNeedle = new Map<string, Entity>();
   for (const e of entities) {
-    const needles = [e.name, ...(e.variants ?? [])].map((v) => v.trim()).filter((v) => v.length >= 2);
+    // Variants shorter than 3 characters ("TV", "AI") match far too often in
+    // running text and are ignored; the main name may be as short as 2.
+    const needles = [
+      e.name.trim(),
+      ...(e.variants ?? []).map((v) => v.trim()).filter((v) => v.length >= 3),
+    ].filter((v) => v.length >= 2);
     for (const n of needles) {
       const key = n.toLocaleLowerCase("de");
       if (!byNeedle.has(key)) byNeedle.set(key, e);

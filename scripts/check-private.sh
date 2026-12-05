@@ -7,7 +7,9 @@
 #   GEO_DENYLIST_FILE  path to a file outside the repo (default: ~/.geo-denylist)
 # One case-insensitive extended regex per line; lines starting with # are ignored.
 #
-# Checks: every tracked file, the staged changes and all commit messages.
+# Checks: every tracked file, the staged changes, every diff in the whole
+# history (a line removed later is still public in old commits) and all
+# commit messages.
 # Exit 1 on any hit, exit 2 if no denylist is available (fail closed).
 set -euo pipefail
 
@@ -47,9 +49,12 @@ if git ls-files --cached | grep -i -E -f "$patterns"; then
   hits=1
 fi
 
-# 3) Commit messages and author fields of the whole history.
+# 3) Commit messages, author/committer fields and every diff of the history.
 if git rev-parse --verify -q HEAD >/dev/null; then
-  if git log --format='%H %an <%ae> %s%n%b' | grep -i -E -f "$patterns"; then
+  if git log --all --format='%H %an <%ae> %cn <%ce> %s%n%b' | grep -i -E -f "$patterns"; then
+    hits=1
+  fi
+  if git log --all -p --format='commit %H' | grep -n -i -E -f "$patterns"; then
     hits=1
   fi
 fi

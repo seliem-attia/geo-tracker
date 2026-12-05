@@ -26,7 +26,14 @@ im deutschsprachigen Raum entstanden und legt den Schwerpunkt auf **saubere Mess
    Umlauten). Das ist billig, bei jedem Lauf gleich und erfindet keine Treffer.
 5. **Läufe enden ehrlich.** Jede Abfrage ist ein Job in einer Warteschlange. Schlägt ein Job dreimal fehl, endet
    der Lauf als `failed`, nicht als `completed` mit einer Fußnote.
-6. **Für DACH gebaut.** Standort und Sprache stellst du ein (Deutschland, Österreich, Schweiz). Ohne Land sucht
+6. **Fragen mit und ohne Markennamen getrennt.** „Was ist Velowerk?“ gewinnt eine Marke fast immer, „Welches
+   E-Bike für Pendler?“ ist die Frage, bei der Käufer entscheiden. Der Tracker erkennt Fragen mit Markennamen
+   selbst (`branded`) und wertet beide Gruppen getrennt aus, damit leichte Treffer die Quote nicht schönen.
+7. **Schwankung wird gemessen statt ignoriert.** Dieselbe Frage bekommt nicht zweimal dieselbe Antwort. In einem
+   eigenen Audit (12 Fragen, je 5 gleiche Läufe) ging bei 8 von 12 Fragen das Ergebnis mal so, mal so aus. Mit
+   `runs_per_question` stellst du jede Frage mehrfach und siehst je Frage, wie oft die Marke genannt wurde und ob
+   die Läufe übereinstimmen.
+8. **Für DACH gebaut.** Standort und Sprache stellst du ein (Deutschland, Österreich, Schweiz). Ohne Land sucht
    die API von einem Server außerhalb deines Markts, und deutsche Fragen kommen teils in anderer Sprache zurück.
 
 ## So wird gemessen
@@ -41,7 +48,7 @@ im deutschsprachigen Raum entstanden und legt den Schwerpunkt auf **saubere Mess
 
 ¹ Durchschnitt aus einem echten Lauf im Dezember 2026. DataForSEO-Preise können sich ändern. Bei ChatGPT hängt
 der Preis davon ab, ob gesucht wurde. Alle vier Engines zusammen kosten ≈ $0,03 je Frage, 80 Fragen also
-≈ $2,40 pro Woche. Supabase selbst bleibt dabei im Gratis-Tarif.
+≈ $2,40 pro Woche. Mit `runs_per_question = 3` entsprechend das Dreifache. Supabase selbst bleibt dabei im Gratis-Tarif.
 
 ## Aufbau
 
@@ -107,8 +114,22 @@ select ran_on, engine, valid_with_brand, valid_answers, brand_rate_pct, answers_
 Stand je Frage: genannt, eigene Domain zitiert, Zielseite zitiert?
 
 ```sql
-select question, engine, brand_mentioned, own_domain_cited, target_page_cited, searched
+select question, engine, branded, runs, brand_mentioned_runs, own_domain_cited_runs,
+       target_page_cited_runs, runs_without_search, stable
   from geo_question_status order by question, engine;
+```
+
+Fragen ohne Markennamen gegen Fragen mit Markennamen:
+
+```sql
+select ran_on, engine, query_class, valid_with_brand, valid_answers, brand_rate_pct
+  from geo_visibility_by_class order by ran_on desc, engine, query_class;
+```
+
+Wie stabil sind die Antworten (nur mit `runs_per_question` > 1)?
+
+```sql
+select ran_on, engine, stable_pairs, pairs_with_repeats from geo_stability order by ran_on desc, engine;
 ```
 
 Welche Domains zitieren die Engines statt deiner?
@@ -124,6 +145,10 @@ Alle Tabellen haben Row Level Security ohne Freigaben: Lesen und Schreiben geht 
 Für ein Dashboard mit Nutzer-Login legst du eigene Policies an.
 
 ## Bekannte Grenzen
+
+- **Ein Lauf ist eine Stichprobe.** Antworten schwanken von Lauf zu Lauf, mit Websuche zusätzlich, weil jedes
+  Mal andere Seiten gefunden werden können. Bei einem Lauf pro Woche ist eine einzelne Woche kein Trend. Für
+  belastbare Aussagen `runs_per_question` erhöhen; die Kosten steigen im selben Verhältnis.
 
 - **API, nicht Oberfläche.** ChatGPT, Perplexity und Claude werden über ihre APIs abgefragt. Was ein Nutzer auf
   chatgpt.com sieht, kann abweichen (anderes Modell, andere Suche). Nur der Google AI Overview ist die echte

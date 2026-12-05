@@ -1,0 +1,94 @@
+// Turns DataForSEO responses into plain text, citations and a validity flag.
+
+export type Citation = { url: string; title: string | null };
+
+export type ParsedAnswer = {
+  content: string;
+  citations: Citation[];
+  model: string;
+  /** Did the engine search the web? null = not applicable (AI Overview). */
+  searched: boolean | null;
+  /** false when the engine returned nothing to measure (e.g. no AI Overview shown). */
+  hasAnswer: boolean;
+};
+
+// Lone surrogate halves (from cutting text inside an emoji) and NUL bytes make
+// PostgREST reject the whole JSON body. Remove both before writing.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+export function sanitize(s: string): string {
+  return s.replace(LONE_SURROGATE, "").replace(/\0/g, "");
+}
+
+// deno-lint-ignore no-explicit-any
+type Any = any;
+
+/**
+ * LLM answer (ChatGPT, Perplexity, Claude) from `llm_responses/live`.
+ *
+ * Claude returns one running text that DataForSEO cuts into sections at every
+ * citation, so its sections are joined without a separator; other engines use
+ * real paragraphs.
+ */
+export function parseLlm(engine: string, result: Any): ParsedAnswer {
+  const joiner = engine === "claude" ? "" : "\n\n";
+  const hasMessages = (o: Any) => Array.isArray(o?.items) && o.items.some((i: Any) => i?.type === "message");
+  const r0 = hasMessages(result) ? result : (result?.items?.[0] ?? result);
+  const out: string[] = [];
+  const citations: Citation[] = [];
+  for (const item of r0?.items ?? []) {
+    if (item?.type !== "message") continue;
+    for (const sec of item.sections ?? []) {
+      if (sec?.text) out.push(String(sec.text));
+      for (const a of sec?.annotations ?? []) {
+        if (a?.url) citations.push({ url: String(a.url), title: a.title ? String(a.title) : null });
+      }
+    }
+  }
+  const content = sanitize(out.join(joiner));
+  return {
+    content,
+    citations,
+    model: String(r0?.model_name ?? result?.model_name ?? ""),
+    searched: searchedFlag(engine, result ?? r0),
+    hasAnswer: content.length > 0,
+  };
+}
+
+/**
+ * Whether an LLM answer is backed by a web search.
+ *
+ * - Perplexity (Sonar) always searches.
+ * - ChatGPT and Claude report `web_search` in the result. `web_search: true`
+ *   in the request only allows a search; the model may still answer from
+ *   training data. Claude can be forced, ChatGPT cannot.
+ * - A missing flag is treated as "unknown" and kept as valid (null).
+ */
+export function searchedFlag(engine: string, result: Any): boolean | null {
+  if (engine === "perplexity") return true;
+  const v = result?.web_search ?? result?.items?.[0]?.web_search;
+  return typeof v === "boolean" ? v : null;
+}
+
+/**
+ * Google AI Overview from a SERP result. No overview is a valid measurement
+ * ("not shown for this question"), not an error.
+ */
+export function parseAiOverview(result: Any): ParsedAnswer {
+  const out: string[] = [];
+  const citations: Citation[] = [];
+  for (const item of result?.items ?? []) {
+    if (item?.type !== "ai_overview") continue;
+    for (const el of item.items ?? []) {
+      if (el?.text) out.push(String(el.text));
+      else if (el?.title) out.push(String(el.title));
+      for (const ref of el?.references ?? []) {
+        if (ref?.url) citations.push({ url: String(ref.url), title: ref.title ? String(ref.title) : null });
+      }
+    }
+    for (const ref of item.references ?? []) {
+      if (ref?.url) citations.push({ url: String(ref.url), title: ref.title ? String(ref.title) : null });
+    }
+  }
+  const content = sanitize(out.join("\n\n"));
+  return { content, citations, model: "google-ai-overview", searched: null, hasAnswer: content.length > 0 };
+}

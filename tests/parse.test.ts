@@ -1,0 +1,79 @@
+import { strict as assert } from "node:assert";
+import {
+  parseAiOverview,
+  parseLlm,
+  sanitize,
+  searchedFlag,
+} from "../supabase/functions/geo-tracker/lib/parse.ts";
+
+// Shapes follow DataForSEO llm_responses / SERP results. All data is fictional.
+const llmResult = (webSearch: boolean | undefined) => ({
+  model_name: "gpt-5-mini-2025-08-07",
+  ...(webSearch === undefined ? {} : { web_search: webSearch }),
+  items: [{
+    type: "message",
+    sections: [
+      {
+        text: "Für Pendler empfehlen viele Velowerk.",
+        annotations: [{ url: "https://velowerk.example/a", title: "A" }],
+      },
+      { text: "Auch Radhaus Nord wird genannt.", annotations: [] },
+    ],
+  }],
+});
+
+Deno.test("parseLlm joins paragraphs and collects citations", () => {
+  const p = parseLlm("chatgpt", llmResult(true));
+  assert.equal(p.content, "Für Pendler empfehlen viele Velowerk.\n\nAuch Radhaus Nord wird genannt.");
+  assert.deepEqual(p.citations, [{ url: "https://velowerk.example/a", title: "A" }]);
+  assert.equal(p.model, "gpt-5-mini-2025-08-07");
+  assert.equal(p.searched, true);
+  assert.equal(p.hasAnswer, true);
+});
+
+Deno.test("parseLlm joins Claude sections without separator", () => {
+  const p = parseLlm("claude", llmResult(true));
+  assert.equal(p.content, "Für Pendler empfehlen viele Velowerk.Auch Radhaus Nord wird genannt.");
+});
+
+Deno.test("searchedFlag: answer without web search is marked invalid", () => {
+  assert.equal(parseLlm("chatgpt", llmResult(false)).searched, false);
+});
+
+Deno.test("searchedFlag: Perplexity always searches, unknown stays null", () => {
+  assert.equal(searchedFlag("perplexity", {}), true);
+  assert.equal(searchedFlag("chatgpt", {}), null);
+  assert.equal(parseLlm("chatgpt", llmResult(undefined)).searched, null);
+});
+
+Deno.test("parseAiOverview reads text and references", () => {
+  const p = parseAiOverview({
+    items: [
+      { type: "organic", title: "ignored" },
+      {
+        type: "ai_overview",
+        items: [{
+          text: null,
+          title: "Reichweite hängt vom Akku ab",
+          references: [{ url: "https://x.example" }],
+        }],
+        references: [{ url: "https://y.example", title: "Y" }],
+      },
+    ],
+  });
+  assert.equal(p.content, "Reichweite hängt vom Akku ab");
+  assert.equal(p.citations.length, 2);
+  assert.equal(p.searched, null);
+  assert.equal(p.hasAnswer, true);
+});
+
+Deno.test("parseAiOverview: no overview is a valid empty measurement", () => {
+  const p = parseAiOverview({ items: [{ type: "organic" }] });
+  assert.equal(p.content, "");
+  assert.equal(p.hasAnswer, false);
+});
+
+Deno.test("sanitize removes lone surrogates and NUL bytes", () => {
+  assert.equal(sanitize("a\uD83Db\0c"), "abc");
+  assert.equal(sanitize("ok 🚲"), "ok 🚲");
+});

@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import {
   parseAiOverview,
+  parseChatgptWeb,
   parseLlm,
   sanitize,
   searchedFlag,
@@ -76,4 +77,31 @@ Deno.test("parseAiOverview: no overview is a valid empty measurement", () => {
 Deno.test("sanitize removes lone surrogates and NUL bytes", () => {
   assert.equal(sanitize("a\uD83Db\0c"), "abc");
   assert.equal(sanitize("ok 🚲"), "ok 🚲");
+});
+
+Deno.test("parseChatgptWeb takes the answer blocks and the cited sources", () => {
+  const p = parseChatgptWeb({
+    model: "gpt-6",
+    markdown: "full",
+    items: [
+      { type: "chat_gpt_text", markdown: "Velowerk ist bekannt für Pendler-Räder." },
+      { type: "chat_gpt_images", markdown: "![Bild](https://img.example/a.png)" },
+      { type: "chat_gpt_table", markdown: "| Laden | Stadt |\n| Radhaus Nord | Kiel |" },
+    ],
+    sources: [{ url: "https://velowerk.example/pendler", title: "Pendler" }],
+    search_results: [{ url: "https://velowerk.example/pendler" }, { url: "https://other.example" }],
+  });
+  assert.equal(
+    p.content,
+    "Velowerk ist bekannt für Pendler-Räder.\n\n| Laden | Stadt |\n| Radhaus Nord | Kiel |",
+  );
+  assert.deepEqual(p.citations, [{ url: "https://velowerk.example/pendler", title: "Pendler" }]);
+  assert.equal(p.model, "gpt-6");
+  assert.equal(p.searched, true);
+});
+
+Deno.test("parseChatgptWeb: no sources and no search results means no web search", () => {
+  const p = parseChatgptWeb({ items: [{ type: "chat_gpt_text", markdown: "Aus dem Gedächtnis." }] });
+  assert.equal(p.searched, false);
+  assert.equal(p.hasAnswer, true);
 });

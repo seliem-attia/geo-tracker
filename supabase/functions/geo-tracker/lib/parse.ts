@@ -70,6 +70,43 @@ export function searchedFlag(engine: string, result: Any): boolean | null {
 }
 
 /**
+ * ChatGPT as users see it, from the DataForSEO LLM Scraper
+ * (`chat_gpt/llm_scraper/live/advanced`): the answer of chatgpt.com in search
+ * mode, not an API model. Text comes from the answer blocks (images and ads
+ * are left out), citations from `sources`, the list the answer relied on.
+ * `search_results` also holds pages that were fetched but not used, so it
+ * only counts for the validity flag: no results and no sources means the
+ * answer came without a web search.
+ */
+export function parseChatgptWeb(result: Any): ParsedAnswer {
+  const TEXT_TYPES = new Set([
+    "chat_gpt_text",
+    "chat_gpt_table",
+    "chat_gpt_navigation_list",
+    "chat_gpt_local_businesses",
+    "chat_gpt_products",
+  ]);
+  const out: string[] = [];
+  for (const item of result?.items ?? []) {
+    if (TEXT_TYPES.has(item?.type) && item?.markdown) out.push(String(item.markdown).trim());
+  }
+  if (!out.length && result?.markdown) out.push(String(result.markdown));
+  const citations: Citation[] = [];
+  for (const s of result?.sources ?? []) {
+    if (s?.url) citations.push({ url: String(s.url), title: s.title ? String(s.title) : null });
+  }
+  const searched = (result?.sources?.length ?? 0) > 0 || (result?.search_results?.length ?? 0) > 0;
+  const content = sanitize(out.join("\n\n"));
+  return {
+    content,
+    citations,
+    model: String(result?.model ?? "chatgpt-web"),
+    searched,
+    hasAnswer: content.length > 0,
+  };
+}
+
+/**
  * Google AI Overview from a SERP result. No overview is a valid measurement
  * ("not shown for this question"), not an error.
  */

@@ -16,7 +16,8 @@ im deutschsprachigen Raum entstanden und legt den Schwerpunkt auf **saubere Mess
    geantwortet.
    Solche Antworten können neue oder geänderte Seiten gar nicht kennen. Der Tracker speichert sie, markiert sie
    (`searched = false`) und rechnet sie **nicht** in die Erwähnungsrate ein, statt sie still als „nicht genannt“
-   zu zählen. Claude wird zur Suche gezwungen (`force_web_search`), Perplexity sucht immer. Leere Antworten
+   zu zählen. Deshalb fragt der Tracker ChatGPT standardmäßig über die echte Oberfläche ab (siehe unten), Claude
+   wird zur Suche gezwungen (`force_web_search`), Perplexity sucht immer. Leere Antworten
    zählen ebenfalls nicht. Zeigt Google zu einer Frage keinen AI Overview, ist das dagegen eine Messung: Die Marke
    ist dort nicht sichtbar.
 2. **Index und Live-Messung bleiben getrennt.** Die Live-Abfrage beantwortet deine Fragen jede Woche neu. Der
@@ -43,15 +44,19 @@ im deutschsprachigen Raum entstanden und legt den Schwerpunkt auf **saubere Mess
 
 | Engine             | Abfrage über DataForSEO                                           | Websuche          | ≈ Kosten je Frage¹ |
 | ------------------ | ----------------------------------------------------------------- | ----------------- | ------------------ |
-| ChatGPT            | `chat_gpt/llm_responses/live`, Modell `gpt-5-mini`                | erlaubt, optional | $0,004–0,015       |
+| ChatGPT            | `chat_gpt/llm_scraper/live/advanced`: chatgpt.com im Suchmodus    | angefordert       | $0,003             |
 | Perplexity         | `perplexity/llm_responses/live`, Modell `sonar`                   | immer             | $0,006             |
 | Claude             | `claude/llm_responses/live`, Modell `claude-haiku-5-5`            | erzwungen         | $0,013             |
 | Google AI Overview | `serp/google/organic/live/advanced` mit `load_async_ai_overview` | –                 | $0,003             |
 | Index (optional)   | `llm_mentions/target_metrics/live`, einmal pro Lauf               | –                 | ≈ $0,10            |
 
-¹ Durchschnitt aus einem echten Lauf im Dezember 2026. DataForSEO-Preise können sich ändern. Bei ChatGPT hängt
-der Preis davon ab, ob gesucht wurde. Alle vier Engines zusammen kosten ≈ $0,03 je Frage. Rechenbeispiel: 80
-Fragen ≈ $2,40 pro Woche. Mit `runs_per_question = 3` entsprechend das Dreifache. Supabase selbst bleibt dabei im Gratis-Tarif.
+¹ Gemessen im Dezember 2026. DataForSEO-Preise können sich ändern. Alle vier Engines zusammen kosten ≈ $0,025 je
+Frage. Rechenbeispiel: 80 Fragen ≈ $2,00 pro Woche.
+
+**ChatGPT: Oberfläche statt API.** Standardmäßig (`chatgpt_mode = 'web'`) holt der Tracker die Antwort, die
+chatgpt.com im Suchmodus zeigt, mit dem Modell, das dort gerade läuft, und den Quellen, auf die sich die Antwort
+stützt. Das ist näher an dem, was Käufer sehen, und günstiger als das API-Modell mit Websuche (≈ $0,015). Mit
+`chatgpt_mode = 'api'` fragt er stattdessen das API-Modell `chatgpt_model` ab, etwa zum Vergleich. Mit `runs_per_question = 3` entsprechend das Dreifache. Supabase selbst bleibt dabei im Gratis-Tarif.
 
 ## Aufbau
 
@@ -156,9 +161,8 @@ Für ein Dashboard mit Nutzer-Login legst du eigene Policies an.
   Mal andere Seiten gefunden werden können. Bei einem Lauf pro Woche ist eine einzelne Woche kein Trend. Für
   belastbare Aussagen `runs_per_question` erhöhen; die Kosten steigen im selben Verhältnis.
 
-- **API, nicht Oberfläche.** ChatGPT, Perplexity und Claude werden über ihre APIs abgefragt. Was ein Nutzer auf
-  chatgpt.com sieht, kann abweichen (anderes Modell, andere Suche). Nur der Google AI Overview ist die echte
-  Suchergebnisseite.
+- **Perplexity und Claude über die API.** ChatGPT und Google AI Overview sind die echten Oberflächen. Perplexity
+  und Claude werden über ihre APIs abgefragt; was ein Nutzer in deren Apps sieht, kann abweichen.
 - Gemini, Copilot und Google AI Mode fehlen noch.
 - Wettbewerber werden nur erkannt, wenn sie in `geo_entities` stehen.
 - Keine Stimmungsauswertung (positiv/negativ).
@@ -166,8 +170,8 @@ Für ein Dashboard mit Nutzer-Login legst du eigene Policies an.
 
 ## Geplant
 
-- ChatGPT und Gemini zusätzlich über den DataForSEO LLM Scraper, also die echte Oberfläche, und der direkte
-  Vergleich API gegen Oberfläche je Frage.
+- Gemini über den DataForSEO LLM Scraper (echte Oberfläche), und für ChatGPT der direkte Vergleich API gegen
+  Oberfläche je Frage.
 - Ein schlankes Dashboard.
 - Wettbewerber aus den Antworten vorschlagen statt nur vorgegebene zu suchen.
 

@@ -167,7 +167,7 @@ async function spawn(mode: string, depth: number) {
 // ── Modes ────────────────────────────────────────────────────────────────
 async function dispatch(deadline: number): Promise<unknown> {
   const day = today();
-  await db.rpc("geo_queue_reclaim", { p_stale_minutes: 8 }).catch(() => {});
+  await db.rpc("geo_queue_reclaim", { p_stale_minutes: 8, p_max_attempts: MAX_ATTEMPTS }).catch(() => {});
   const runId: string | null = await db.rpc("geo_run_start");
   if (!runId) return { mode: "dispatch", skipped: "a run is already active" };
 
@@ -283,7 +283,8 @@ async function worker(depth: number, deadline: number): Promise<unknown> {
 }
 
 async function resume(): Promise<unknown> {
-  const reclaimed = await db.rpc("geo_queue_reclaim", { p_stale_minutes: 8 }).catch(() => 0);
+  const reclaimed = await db.rpc("geo_queue_reclaim", { p_stale_minutes: 8, p_max_attempts: MAX_ATTEMPTS })
+    .catch(() => 0);
   const pending = (await db.select("geo_queue?select=id&status=eq.pending&limit=1")).length > 0;
   if (pending) {
     await spawn("worker", 1);

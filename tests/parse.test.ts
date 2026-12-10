@@ -1,5 +1,7 @@
 import { strict as assert } from "node:assert";
 import {
+  applyResolvedLinks,
+  gotoLinks,
   parseAiOverview,
   parseChatgptWeb,
   parseLlm,
@@ -119,4 +121,39 @@ Deno.test("parseChatgptWeb: no sources and no search results means no web search
   const p = parseChatgptWeb({ items: [{ type: "chat_gpt_text", markdown: "Aus dem Gedächtnis." }] });
   assert.equal(p.searched, false);
   assert.equal(p.hasAnswer, true);
+});
+
+Deno.test("gotoLinks and applyResolvedLinks put the real sources back", () => {
+  const a = "https://google.com/goto?url=AAA";
+  const b = "https://www.google.com/goto?url=BBB";
+  const result = {
+    items: [{
+      type: "ai_overview",
+      items: [{
+        text: "Answer",
+        references: [{ url: a, domain: "google.com", title: "One" }, {
+          url: "https://example.org/x",
+          title: "Two",
+        }],
+        links: [{ url: b, domain: "google.com" }],
+      }],
+      references: [{ url: a, domain: "google.com", title: "One" }, {
+        url: b,
+        domain: "google.com",
+        title: "Three",
+      }],
+    }],
+  };
+  assert.deepEqual(gotoLinks(result), [a, b]);
+  // b stays unresolved: it is left out of the citations.
+  const n = applyResolvedLinks(result, new Map([[a, "https://www.example.com/page"]]));
+  assert.equal(n, 2);
+  assert.equal(result.items[0].items[0].references[0].domain, "www.example.com");
+  const p = parseAiOverview(result);
+  assert.deepEqual(p.citations.map((c) => c.url), [
+    "https://www.example.com/page",
+    "https://example.org/x",
+    "https://www.example.com/page",
+  ]);
+  assert.deepEqual(gotoLinks(result), [b]);
 });

@@ -106,25 +106,34 @@ export function parseChatgptWeb(result: Any): ParsedAnswer {
   };
 }
 
+// Google hands scrapers redirect links (google.com/goto?url=<token>) in place
+// of the real address. The token cannot be turned back into the source, so
+// such a link would count as a citation of google.com.
+const GOOGLE_REDIRECT = /^https?:\/\/(www\.)?google\.[a-z.]+\/goto\?/i;
+
 /**
  * Google AI Overview from a SERP result. No overview is a valid measurement
  * ("not shown for this question"), not an error.
+ *
+ * References that are only a Google redirect link are left out: the real
+ * source is unknown. They come back as real addresses when the SERP request
+ * sets `resolve_goto_urls`, which makes the request much slower.
  */
 export function parseAiOverview(result: Any): ParsedAnswer {
   const out: string[] = [];
   const citations: Citation[] = [];
+  const add = (ref: Any) => {
+    if (!ref?.url || GOOGLE_REDIRECT.test(String(ref.url))) return;
+    citations.push({ url: String(ref.url), title: ref.title ? String(ref.title) : null });
+  };
   for (const item of result?.items ?? []) {
     if (item?.type !== "ai_overview") continue;
     for (const el of item.items ?? []) {
       if (el?.text) out.push(String(el.text));
       else if (el?.title) out.push(String(el.title));
-      for (const ref of el?.references ?? []) {
-        if (ref?.url) citations.push({ url: String(ref.url), title: ref.title ? String(ref.title) : null });
-      }
+      for (const ref of el?.references ?? []) add(ref);
     }
-    for (const ref of item.references ?? []) {
-      if (ref?.url) citations.push({ url: String(ref.url), title: ref.title ? String(ref.title) : null });
-    }
+    for (const ref of item.references ?? []) add(ref);
   }
   const content = sanitize(out.join("\n\n"));
   return { content, citations, model: "google-ai-overview", searched: null, hasAnswer: content.length > 0 };

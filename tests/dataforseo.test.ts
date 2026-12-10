@@ -20,9 +20,26 @@ Deno.test("returns the first result and the cost", async () => {
   assert.deepEqual(r, { result: { a: 1 }, cost: 0.01 });
 });
 
-Deno.test("40501 means no results, not an error", async () => {
-  const r = await dfs("x", "p", {}, opts(() => reply(200, { cost: 0.002, tasks: [{ status_code: 40501 }] })));
-  assert.equal(r.result, null);
+Deno.test("40102 means no results, not an error", async () => {
+  const r = await dfs("x", "p", {}, opts(() => reply(200, { cost: 0.002, tasks: [{ status_code: 40102 }] })));
+  assert.deepEqual(r, { result: null, cost: 0.002 });
+});
+
+Deno.test("40501 (invalid field) is an error and is not retried", async () => {
+  let calls = 0;
+  await assert.rejects(
+    dfs(
+      "x",
+      "p",
+      {},
+      opts(() => {
+        calls++;
+        return reply(200, { tasks: [{ status_code: 40501, status_message: "Invalid Field: 'x'." }] });
+      }),
+    ),
+    /40501 Invalid Field/,
+  );
+  assert.equal(calls, 1);
 });
 
 Deno.test("retries transient errors, then succeeds", async () => {

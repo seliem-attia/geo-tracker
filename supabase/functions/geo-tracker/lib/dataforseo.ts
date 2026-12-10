@@ -23,8 +23,10 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /**
  * POSTs one task. Retries only transient failures: network errors, HTTP 5xx
  * and 429, task codes >= 50000, and 40101 (a search engine hiccup). Any other
- * 4xx fails at once. Task 40501 ("no results") is not an error: it returns
- * `result: null`, and the caller decides what that means for its engine.
+ * 4xx fails at once. Task 40102 ("No Search Results") is not an error: it
+ * returns `result: null`, and the caller decides what that means for its
+ * engine. Task 40501 ("Invalid Field") is an error: the request was rejected
+ * and nothing was measured, so it must never be read as an empty result.
  */
 export async function dfs(
   auth: string,
@@ -47,7 +49,7 @@ export async function dfs(
     const j = await r.json().catch(() => null);
     const t = j?.tasks?.[0];
     if (r.ok && t && t.status_code < 40000) return { result: t.result?.[0] ?? null, cost: j?.cost ?? 0 };
-    if (t?.status_code === 40501) return { result: null, cost: j?.cost ?? 0 };
+    if (t?.status_code === 40102) return { result: null, cost: j?.cost ?? 0 };
     retryable = r.status >= 500 || r.status === 429 || (t?.status_code ?? 0) >= 50000 ||
       t?.status_code === 40101;
     detail = `http=${r.status} task=${t?.status_code} ${t?.status_message ?? ""}`.trim();

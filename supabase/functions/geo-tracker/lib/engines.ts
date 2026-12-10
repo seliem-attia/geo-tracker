@@ -1,7 +1,14 @@
 // Asks one question to one engine. Only querying and parsing, no writes.
 
-import { dfs, type DfsOptions } from "./dataforseo.ts";
-import { parseAiOverview, parseChatgptWeb, type ParsedAnswer, parseLlm } from "./parse.ts";
+import { dfs, type DfsOptions, resolveGotoUrls } from "./dataforseo.ts";
+import {
+  applyResolvedLinks,
+  gotoLinks,
+  parseAiOverview,
+  parseChatgptWeb,
+  type ParsedAnswer,
+  parseLlm,
+} from "./parse.ts";
 
 export const ENGINES = ["chatgpt", "perplexity", "claude", "google-ai-overview"] as const;
 export type Engine = typeof ENGINES[number];
@@ -60,7 +67,13 @@ export async function askEngine(
       // with 40101 instead of an AI Overview in our tests.
       load_async_ai_overview: true,
     }, opts);
-    return { ...parseAiOverview(result), cost, raw: result };
+    // Google hands out most sources as redirect links. The converter returns
+    // the real addresses; a failure fails the job instead of dropping sources.
+    const links = gotoLinks(result);
+    if (!links.length) return { ...parseAiOverview(result), cost, raw: result };
+    const goto = await resolveGotoUrls(auth, links, opts);
+    applyResolvedLinks(result, goto.resolved);
+    return { ...parseAiOverview(result), cost: cost + goto.cost, raw: result };
   }
 
   if (engine === "chatgpt" && s.chatgpt_mode !== "api") {

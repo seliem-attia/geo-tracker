@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { dfs } from "../supabase/functions/geo-tracker/lib/dataforseo.ts";
+import { dfs, resolveGotoUrls } from "../supabase/functions/geo-tracker/lib/dataforseo.ts";
 
 const reply = (status: number, body: unknown) =>
   Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -74,4 +74,24 @@ Deno.test("does not retry a client error", async () => {
     /40200/,
   );
   assert.equal(calls, 1);
+});
+
+Deno.test("resolveGotoUrls sends 100 links per task and maps the resolved ones", async () => {
+  const urls = Array.from({ length: 150 }, (_, i) => `https://google.com/goto?url=${i}`);
+  const sizes: number[] = [];
+  const fetchImpl: typeof fetch = (_url, init) => {
+    const sent: string[] = JSON.parse(String(init?.body))[0].goto_urls;
+    sizes.push(sent.length);
+    // The last link of every task cannot be resolved.
+    const result = sent.map((goto, i) => ({
+      goto,
+      url: i === sent.length - 1 ? null : `https://example.com/${goto.slice(-3)}`,
+    }));
+    return reply(200, { cost: 0.001, tasks: [{ status_code: 20000, result }] });
+  };
+  const r = await resolveGotoUrls("x", [...urls, urls[0]], opts(fetchImpl));
+  assert.deepEqual(sizes, [100, 50]);
+  assert.equal(r.resolved.size, 148);
+  assert.equal(r.resolved.has(urls[99]), false);
+  assert.equal(r.cost, 0.002);
 });

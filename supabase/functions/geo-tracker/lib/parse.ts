@@ -109,21 +109,62 @@ export function parseChatgptWeb(result: Any): ParsedAnswer {
 // Google hands scrapers redirect links (google.com/goto?url=<token>) in place
 // of the real address. The token cannot be turned back into the source, so
 // such a link would count as a citation of google.com.
-const GOOGLE_REDIRECT = /^https?:\/\/(www\.)?google\.[a-z.]+\/goto\?/i;
+/** A Google redirect link (`google.com/goto?url=<token>`) instead of the real address. */
+export const GOTO_URL = /^https?:\/\/(www\.)?google\.[a-z.]+\/goto\?/i;
+
+// Every reference and inline link of the AI Overview in a SERP result.
+function* overviewLinks(result: Any): Generator<Any> {
+  for (const item of result?.items ?? []) {
+    if (item?.type !== "ai_overview") continue;
+    for (const el of item.items ?? []) {
+      yield* el?.references ?? [];
+      yield* el?.links ?? [];
+    }
+    yield* item.references ?? [];
+  }
+}
+
+/** The Google redirect links among the sources of the AI Overview, each once. */
+export function gotoLinks(result: Any): string[] {
+  const out = new Set<string>();
+  for (const ref of overviewLinks(result)) {
+    if (ref?.url && GOTO_URL.test(String(ref.url))) out.add(String(ref.url));
+  }
+  return [...out];
+}
+
+/**
+ * Writes resolved addresses back into the SERP result (`url` and `domain` of
+ * each source), so the parsed citations and the stored raw answer both carry
+ * the real source. Returns how many links were replaced.
+ */
+export function applyResolvedLinks(result: Any, resolved: Map<string, string>): number {
+  let n = 0;
+  for (const ref of overviewLinks(result)) {
+    const real = ref?.url ? resolved.get(String(ref.url)) : undefined;
+    if (!real) continue;
+    ref.url = real;
+    try {
+      ref.domain = new URL(real).hostname;
+    } catch { /* keep the old value */ }
+    n++;
+  }
+  return n;
+}
 
 /**
  * Google AI Overview from a SERP result. No overview is a valid measurement
  * ("not shown for this question"), not an error.
  *
- * References that are only a Google redirect link are left out: the real
- * source is unknown. They come back as real addresses when the SERP request
- * sets `resolve_goto_urls`, which makes the request much slower.
+ * Google hands out most sources as redirect links. Resolve them first
+ * (`gotoLinks`, `resolveGotoUrls`, `applyResolvedLinks`); a reference that is
+ * still a redirect link is left out, because its real source is unknown.
  */
 export function parseAiOverview(result: Any): ParsedAnswer {
   const out: string[] = [];
   const citations: Citation[] = [];
   const add = (ref: Any) => {
-    if (!ref?.url || GOOGLE_REDIRECT.test(String(ref.url))) return;
+    if (!ref?.url || GOTO_URL.test(String(ref.url))) return;
     citations.push({ url: String(ref.url), title: ref.title ? String(ref.title) : null });
   };
   for (const item of result?.items ?? []) {

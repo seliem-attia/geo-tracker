@@ -68,6 +68,21 @@ Deno.test("parseAiOverview reads text and references", () => {
   assert.equal(p.hasAnswer, true);
 });
 
+Deno.test("parseAiOverview leaves out Google redirect links", () => {
+  const p = parseAiOverview({
+    items: [{
+      type: "ai_overview",
+      items: [{ text: "Antwort", references: [{ url: "https://google.com/goto?url=CAESZw", title: "A" }] }],
+      references: [
+        { url: "https://www.google.de/goto?url=CAESaw", title: "B" },
+        { url: "https://y.example/seite", title: "Y" },
+      ],
+    }],
+  });
+  assert.deepEqual(p.citations, [{ url: "https://y.example/seite", title: "Y" }]);
+  assert.equal(p.hasAnswer, true);
+});
+
 Deno.test("parseAiOverview: no overview is a valid empty measurement", () => {
   const p = parseAiOverview({ items: [{ type: "organic" }] });
   assert.equal(p.content, "");
